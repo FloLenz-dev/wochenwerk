@@ -1,0 +1,7 @@
+# Eigene Daten und Backups (werden beim Start angelegt)
+data/
+
+# Screenshots der UI-Tests
+tools/out/
+
+node_modules/
