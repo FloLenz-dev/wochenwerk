@@ -79,6 +79,7 @@ const ICON = {
   download: '<path d="M12 3v12M7 10l5 5 5-5M5 21h14"/>',
   upload: '<path d="M12 21V9M7 14l5-5 5 5M5 3h14"/>',
   flag: '<path d="M4 22V4M4 4h13l-2 4 2 4H4"/>',
+  note: '<path d="M15 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V9z"/><path d="M15 3v6h6M7 13h10M7 17h6"/>',
   valve: '<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="2.2"/><path d="M12 3.5v6.3M12 14.2v6.3M3.5 12h6.3M14.2 12h6.3"/><circle cx="12" cy="3.5" r=".9"/><circle cx="12" cy="20.5" r=".9"/><circle cx="3.5" cy="12" r=".9"/><circle cx="20.5" cy="12" r=".9"/>',
 };
 const ic = (n, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICON[n] || ''}</svg>`;
@@ -255,7 +256,7 @@ function freshState() {
   return {
     version: 1,
     settings: { lanes: ['Offen', 'In Arbeit', 'Erledigt'], rollover: true, skipRecurringRollover: true, planAhead: true, accent: 'brass', mascot: true, sort: 'custom' },
-    boards: [], cards: {}, recurring: [], activeBoard: null,
+    boards: [], cards: {}, recurring: [], notes: [], activeBoard: null,
   };
 }
 
@@ -281,7 +282,7 @@ async function load() {
 function normalize() {
   const f = freshState();
   S.settings = { ...f.settings, ...(S.settings || {}) };
-  S.boards ||= []; S.cards ||= {}; S.recurring ||= [];
+  S.boards ||= []; S.cards ||= {}; S.recurring ||= []; S.notes ||= [];
   if (!backlog()) S.boards.unshift(createBoard('backlog', 'Backlog', {}, false));
   ensurePool();
   for (const c of Object.values(S.cards)) {
@@ -717,7 +718,7 @@ function renderSidebar() {
   const item = b => {
     const st = stats(b);
     const icon = boardIcon(b);
-    return `<div class="nav-item ${S.activeBoard === b.id ? 'active' : ''}" data-open="${b.id}" data-drop="${b.id}">
+    return `<div class="nav-item ${S.activeBoard === b.id && S.view !== 'notes' ? 'active' : ''}" data-open="${b.id}" data-drop="${b.id}">
       <span class="nav-ic">${ic(icon)}</span>
       <span class="nav-label">${esc(b.name)}${b.type === 'sprint' ? `<small>${rangeLabel(b.start, true)}</small>` : ''}</span>
       ${b.type === 'sprint' ? medalHtml(b) : ''}
@@ -726,6 +727,7 @@ function renderSidebar() {
     </div>`;
   };
   const activeRec = S.recurring.filter(t => t.active).length;
+  const stale = staleNotes();
   $('#sidebar').innerHTML = `
     <div class="brand">
       <div class="logo">${gearSvg('', 12)}</div>
@@ -740,6 +742,10 @@ function renderSidebar() {
       ${item(backlog())}
       ${item(pool())}
       ${customs.map(item).join('')}
+      <div class="nav-sec"><span class="sec-plate">Zettelkasten</span></div>
+      <div class="nav-item ${S.view === 'notes' ? 'active' : ''}" data-act="notes"><span class="nav-ic">${ic('note')}</span><span class="nav-label">Notizen</span>
+        ${stale.length ? `<span class="pill ask" title="${stale.length} Notiz${stale.length > 1 ? 'en' : ''} lange nicht bearbeitet – noch gebraucht?">?</span>` : ''}
+        <span class="nav-count">${S.notes.length || ''}</span></div>
       <div class="nav-sec"><span class="sec-plate">Automatik</span></div>
       <div class="nav-item" data-act="recurring"><span class="nav-ic">${ic('repeat')}</span><span class="nav-label">Wiederkehrend</span><span class="nav-count">${activeRec || ''}</span></div>
       ${archived.length ? `<div class="nav-sec toggle ${ui.archiveOpen ? 'open' : ''}" data-act="toggle-archive"><span class="sec-plate">Archiv · ${archived.length}</span>${ic('chev', 'chev')}</div>
@@ -771,6 +777,7 @@ function renameBoard(b) {
 }
 
 function renderMain() {
+  if (S.view === 'notes') { renderNotes(); return; }
   let b = board(S.activeBoard);
   if (!b) { b = currentSprint() || backlog(); S.activeBoard = b.id; }
   const st = stats(b);
@@ -904,7 +911,7 @@ function renderCard(c) {
 
 function openBoard(id, { keepFilter = false } = {}) {
   if (!board(id)) return;
-  S.activeBoard = id;
+  S.activeBoard = id; S.view = null;
   if (!keepFilter) { ui.filter = ''; ui.dayFilter = null; }
   ui.composer = null;
   save(); render();
@@ -1486,7 +1493,7 @@ function openHelp() {
       <h4>Überall</h4>
       ${k('Neue Karte', 'C')}${k('Suchen &amp; springen', 'Strg', 'K')}
       ${k('Filtern', '/')}${k('Rückgängig', 'Strg', 'Z')}
-      ${k('Wiederkehrende Tasks', 'R')}${k('Board wechseln', 'Alt', '1–9')}
+      ${k('Wiederkehrende Tasks', 'R')}${k('Neue Notiz (im Reiter Notizen)', 'C')}${k('Board wechseln', 'Alt', '1–9')}
       <h4>Schnelleingabe beim Anlegen</h4>
       ${k('Tag setzen', '#arbeit')}${k('Priorität', '!', '!!', '!!!')}
       ${k('Fällig an Wochentag', '@fr')}${k('Fällig an Datum', '@3.12.')}
@@ -1498,7 +1505,7 @@ function openHelp() {
 
 /* ---------- Finder (Strg+K) ---------- */
 function openFinder() {
-  const m = openModal(`<div class="finder-in">${ic('search')}<input id="fIn" placeholder="Karten, #tags oder Boards suchen…"></div>
+  const m = openModal(`<div class="finder-in">${ic('search')}<input id="fIn" placeholder="Karten, #tags, Boards oder Notizen suchen…"></div>
     <div class="finder-list" id="fList"></div>
     <div class="finder-foot">↑ ↓ auswählen · Enter öffnen · Esc schließen</div>`, { cls: 'finder-modal' });
   const inp = $('#fIn', m), list = $('#fList', m);
@@ -1509,9 +1516,12 @@ function openFinder() {
     const cs = q ? Object.values(S.cards).filter(c => q.split(/\s+/).every(tok => tok.startsWith('#')
       ? c.tags.some(t => t.toLowerCase().startsWith(tok.slice(1)))
       : (c.title + ' ' + c.desc + ' ' + c.tags.join(' ')).toLowerCase().includes(tok))).sort((a, b) => isDone(a) - isDone(b)).slice(0, 40) : [];
-    res = [...bs.slice(0, 8).map(b => ({ kind: 'b', b })), ...cs.map(c => ({ kind: 'c', c }))];
+    const ns = q ? S.notes.filter(n => q.split(/\s+/).every(tok => (n.title + ' ' + n.text).toLowerCase().includes(tok))).slice(0, 20) : [];
+    res = [...bs.slice(0, 8).map(b => ({ kind: 'b', b })), ...cs.map(c => ({ kind: 'c', c })), ...ns.map(n => ({ kind: 'n', n }))];
     sel = Math.min(sel, Math.max(0, res.length - 1));
-    list.innerHTML = res.length ? res.map((r, i) => r.kind === 'b'
+    list.innerHTML = res.length ? res.map((r, i) => r.kind === 'n'
+      ? `<div class="f-item ${i === sel ? 'sel' : ''}" data-fi="${i}">${ic('note')}<span>${esc(noteTitle(r.n))}</span><small>Notiz · bearbeitet ${agoLabel(noteAge(r.n))}</small></div>`
+      : r.kind === 'b'
       ? `<div class="f-item ${i === sel ? 'sel' : ''}" data-fi="${i}">${ic(boardIcon(r.b))}<span>${esc(r.b.name)}</span><small>${r.b.type === 'sprint' ? rangeLabel(r.b.start, true) : 'Board'}</small></div>`
       : `<div class="f-item ${i === sel ? 'sel' : ''}" data-fi="${i}">${ic(isDone(r.c) ? 'check' : 'list')}<span>${esc(r.c.title)}</span><small>${esc(board(r.c.boardId).name)} · ${esc(laneOf(r.c).name)}</small></div>`).join('')
       : '<div class="f-item"><span class="muted">Nichts gefunden</span></div>';
@@ -1520,7 +1530,8 @@ function openFinder() {
   const go = i => {
     const r = res[i]; if (!r) return;
     closeModal();
-    if (r.kind === 'b') openBoard(r.b.id);
+    if (r.kind === 'n') { openNotes(); openNote(r.n.id); }
+    else if (r.kind === 'b') openBoard(r.b.id);
     else { openBoard(r.c.boardId); flashCard(r.c.id); }
   };
   inp.oninput = () => { sel = 0; run(); };
@@ -1532,6 +1543,150 @@ function openFinder() {
   list.onclick = e => { const it = e.target.closest('[data-fi]'); if (it) go(+it.dataset.fi); };
   run();
   inp.focus();
+}
+
+/* =====================================================================
+   Notizzettel
+   ===================================================================== */
+/** Nach so vielen Tagen ohne Bearbeitung fragt die App nach, ob die Notiz noch gebraucht wird */
+const NOTE_ASK = [10, 30, 60, 180, 365, 730];
+const NOTE_ASK_LABEL = ['10 Tagen', '30 Tagen', '60 Tagen', '180 Tagen', 'einem Jahr', 'zwei Jahren'];
+const noteAge = n => Math.max(0, Math.round((parseYmd(todayStr()) - parseYmd(ymd(new Date(n.edited)))) / 864e5));
+const noteStage = n => NOTE_ASK.filter(d => noteAge(n) >= d).length;
+/** n.kept = bis zu welcher Stufe schon „Behalten“ geklickt wurde; Bearbeiten setzt es zurück */
+const noteDue = n => noteStage(n) > (n.kept || 0);
+const staleNotes = () => (S.notes || []).filter(noteDue);
+const noteTitle = n => n.title.trim() || n.text.trim().split('\n')[0] || 'Leerer Zettel';
+function agoLabel(days) {
+  if (days <= 0) return 'heute';
+  if (days === 1) return 'gestern';
+  if (days < 45) return `vor ${days} Tagen`;
+  if (days < 365) return `vor ${Math.round(days / 30)} Monaten`;
+  const y = Math.floor(days / 365);
+  return y === 1 ? 'vor einem Jahr' : `vor ${y} Jahren`;
+}
+const noteAskText = n => `Seit ${NOTE_ASK_LABEL[noteStage(n) - 1]} nicht bearbeitet – noch gebraucht?`;
+
+function openNotes() {
+  S.view = 'notes';
+  ui.filter = ''; ui.dayFilter = null; ui.composer = null;
+  save(); render();
+}
+function keepNote(id) {
+  const n = S.notes.find(x => x.id === id); if (!n) return;
+  mutate(() => { n.kept = noteStage(n); }, `„${short(noteTitle(n))}“ bleibt hängen`, { undo: false });
+}
+function deleteNote(id) {
+  const n = S.notes.find(x => x.id === id); if (!n) return;
+  mutate(() => { S.notes = S.notes.filter(x => x.id !== id); }, `„${short(noteTitle(n))}“ weggeworfen`);
+}
+const noteMatches = n => {
+  const q = ui.filter.trim().toLowerCase();
+  return !q || q.split(/\s+/).every(tok => (n.title + ' ' + n.text).toLowerCase().includes(tok));
+};
+
+function renderNotes() {
+  const stale = staleNotes();
+  $('#main').innerHTML = `
+    <div class="gears">${gearSvg('g1', 16)}${gearSvg('g2', 10)}</div>
+    <header class="board-head">
+      <div class="title-wrap">
+        <div class="eyebrow">Zettelkasten</div>
+        <h1 class="board-title">Notizen</h1>
+        <div class="board-sub"><span>${S.notes.length} Zettel</span>
+          ${stale.length ? `<span class="dot"></span><span>${stale.length} lange nicht bearbeitet</span>` : ''}</div>
+      </div>
+      <div class="head-actions">
+        <label class="filter">${ic('search')}<input id="filterInput" placeholder="Notizen filtern…" value="${esc(ui.filter)}"><kbd>/</kbd></label>
+        <button class="btn primary" data-act="note-new" title="Neue Notiz (C)">${ic('plus')} Zettel schreiben</button>
+      </div>
+    </header>
+    ${stale.length ? `<div class="review"><span class="review-k">Noch gebraucht?</span>
+      <span class="review-t">${stale.length === 1 ? 'Ein Zettel wurde' : `${stale.length} Zettel wurden`} lange nicht angefasst.</span>
+      <button data-act="note-review">Durchsehen</button></div>` : ''}
+    <div class="notes-grid" id="notesGrid"></div>`;
+  renderNoteGrid();
+}
+function renderNoteGrid() {
+  const el = $('#notesGrid'); if (!el) return;
+  const vis = S.notes.filter(noteMatches);
+  el.innerHTML = vis.map(n => {
+    const due = noteDue(n), age = noteAge(n);
+    const yellow = Math.min(1, noteStage(n) / NOTE_ASK.length);
+    return `<article class="note ${due ? 'is-stale' : ''}" data-note="${n.id}" style="--rot:${cardTilt(n.id)}deg${yellow ? `;--age:${yellow.toFixed(2)}` : ''}" title="Klicken zum Bearbeiten">
+      ${n.title.trim() ? `<h3 class="note-title">${esc(n.title)}</h3>` : ''}
+      ${n.text.trim() ? `<div class="note-text">${esc(n.text)}</div>` : ''}
+      <div class="note-meta">bearbeitet ${agoLabel(age)}</div>
+      ${due ? `<div class="note-ask"><span>${noteAskText(n)}</span>
+        <button data-note-keep="${n.id}">Behalten</button><button class="toss" data-note-toss="${n.id}">Wegwerfen</button></div>` : ''}
+    </article>`;
+  }).join('') || `<div class="lane-empty notes-empty">${S.notes.length ? 'Keine Notiz passt zum Filter' : 'Noch keine Notizen – „Zettel schreiben“ oder C drücken'}</div>`;
+}
+
+/** Notiz bearbeiten; id = null legt eine neue an (nur wenn etwas drinsteht) */
+function openNote(id) {
+  const n = id ? S.notes.find(x => x.id === id) : null;
+  if (id && !n) return;
+  let discard = false;
+  const m = openModal(`
+    <input class="cm-title" id="nmTitle" value="${esc(n?.title || '')}" placeholder="Überschrift (optional)">
+    <label class="field"><span>Notiz</span><textarea id="nmText" rows="12" placeholder="Gedanken, Listen, Nummern, Ideen…">${esc(n?.text || '')}</textarea></label>
+    <div class="modal-foot">
+      <div class="info">${n ? `<span>Angelegt ${new Date(n.created).toLocaleDateString('de-DE')}</span><span>Bearbeitet ${agoLabel(noteAge(n))}</span>` : '<span>Strg+Enter = fertig</span>'}</div>
+      ${n ? `<button class="btn danger sq" id="nmDel" title="Wegwerfen">${ic('trash')}</button>` : ''}
+      <button class="btn primary" data-close>Fertig</button>
+    </div>`, {
+    cls: 'note-modal',
+    onClose: () => {
+      if (discard) return;
+      const title = $('#nmTitle', m).value, text = $('#nmText', m).value.replace(/\s+$/, '');
+      if (!n) {
+        if (title.trim() || text.trim()) mutate(() => { S.notes.unshift({ id: uid(), title: title.trim(), text, created: Date.now(), edited: Date.now(), kept: 0 }); });
+        return;
+      }
+      if (!S.notes.includes(n) || (title.trim() === n.title && text === n.text)) return;
+      mutate(() => { n.title = title.trim(); n.text = text; n.edited = Date.now(); n.kept = 0; });
+    },
+  });
+  if (n) $('#nmDel', m).onclick = () => { discard = true; closeModal(); deleteNote(n.id); };
+  m.addEventListener('keydown', e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) closeModal(); });
+  $('#nmTitle', m).onkeydown = e => { if (e.key === 'Enter' && !e.ctrlKey) { e.preventDefault(); $('#nmText', m).focus(); } };
+  (n ? $('#nmText', m) : $('#nmTitle', m)).focus();
+}
+
+/** Liste aller fälligen Notizen: Behalten oder Wegwerfen */
+function openNoteReview() {
+  const m = openModal(`<div class="modal-head"><div><div class="eyebrow">Zettelkasten</div><h2>Noch gebraucht?</h2></div><button class="icon-btn" data-close>${ic('x')}</button></div>
+    <p class="muted">Diese Notizen wurden länger nicht bearbeitet. Behalten fragt erst zur nächsten Frist wieder nach.</p>
+    <div class="rec-list" id="nrList"></div>
+    <div class="modal-foot"><div class="info"></div><button class="btn" data-close>Später fragen</button></div>`, { cls: 'wide' });
+  const draw = () => {
+    const list = staleNotes();
+    if (!list.length) { closeModal(); toast('Zettelkasten aufgeräumt'); return; }
+    $('#nrList', m).innerHTML = list.map(n => `<div class="rec-row">
+      <span class="rec-ic">${ic('note')}</span>
+      <div class="rec-main"><b>${esc(noteTitle(n))}</b><span>${noteAskText(n)}${n.text.trim() && n.title.trim() ? ` · ${esc(short(n.text.replace(/\s+/g, ' '), 70))}` : ''}</span></div>
+      <button class="btn sq" data-nr-open="${n.id}" title="Öffnen">${ic('edit')}</button>
+      <button class="btn" data-nr-keep="${n.id}">Behalten</button>
+      <button class="btn danger" data-nr-toss="${n.id}">${ic('trash')} Wegwerfen</button></div>`).join('');
+  };
+  $('#nrList', m).onclick = e => {
+    let el;
+    if ((el = e.target.closest('[data-nr-keep]'))) { keepNote(el.dataset.nrKeep); draw(); }
+    else if ((el = e.target.closest('[data-nr-toss]'))) { deleteNote(el.dataset.nrToss); draw(); }
+    else if ((el = e.target.closest('[data-nr-open]'))) { closeModal(); openNotes(); openNote(el.dataset.nrOpen); }
+  };
+  draw();
+}
+/** Einmal pro Tag von selbst nachfragen, wenn Notizen fällig sind */
+function askNotes() {
+  const today = todayStr();
+  if (!staleNotes().length || S.notesAsked === today) return;
+  setTimeout(() => {
+    if (modalState || drag || S.notesAsked === today || !staleNotes().length) return;
+    S.notesAsked = today; save();
+    openNoteReview();
+  }, 1200);
 }
 
 /* =====================================================================
@@ -1547,6 +1702,9 @@ const actions = {
     openBoard(b.id);
   }),
   recurring: openRecurring,
+  notes: () => openNotes(),
+  'note-new': () => openNote(null),
+  'note-review': () => openNoteReview(),
   settings: openSettings,
   help: openHelp,
   finder: openFinder,
@@ -1572,6 +1730,9 @@ document.addEventListener('click', e => {
   if ((el = t.closest('[data-toggle]'))) { e.stopPropagation(); const c = S.cards[el.dataset.toggle]; mutate(() => toggleDone(c)); return; }
   if ((el = t.closest('[data-card-menu]'))) { const r = el.getBoundingClientRect(); cardMenu(S.cards[el.dataset.cardMenu], r.left, r.bottom + 4); return; }
   if ((el = t.closest('.chip-tag'))) { ui.filter = '#' + el.dataset.tag; render(); return; }
+  if ((el = t.closest('[data-note-keep]'))) { keepNote(el.dataset.noteKeep); return; }
+  if ((el = t.closest('[data-note-toss]'))) { deleteNote(el.dataset.noteToss); return; }
+  if ((el = t.closest('.note'))) { openNote(el.dataset.note); return; }
   if ((el = t.closest('.card'))) { openCard(el.dataset.card); return; }
   if ((el = t.closest('[data-open]'))) { openBoard(el.dataset.open); return; }
   if ((el = t.closest('[data-compose]'))) { ui.composer = el.dataset.compose; renderLanes(board(S.activeBoard)); return; }
@@ -1605,7 +1766,7 @@ document.addEventListener('dblclick', e => {
 });
 
 document.addEventListener('input', e => {
-  if (e.target.id === 'filterInput') { ui.filter = e.target.value; renderLanes(board(S.activeBoard)); }
+  if (e.target.id === 'filterInput') { ui.filter = e.target.value; if (S.view === 'notes') renderNoteGrid(); else renderLanes(board(S.activeBoard)); }
 });
 document.addEventListener('change', e => {
   if (e.target.id === 'goalInput') { board(S.activeBoard).goal = e.target.value; save(); }
@@ -1685,7 +1846,7 @@ document.addEventListener('keydown', e => {
   }
   switch (k) {
     case '/': e.preventDefault(); $('#filterInput')?.focus(); break;
-    case 'c': case 'C': e.preventDefault(); ui.composer = board(S.activeBoard).lanes[0].id; renderLanes(board(S.activeBoard)); break;
+    case 'c': case 'C': e.preventDefault(); if (S.view === 'notes') { openNote(null); break; } ui.composer = board(S.activeBoard).lanes[0].id; renderLanes(board(S.activeBoard)); break;
     case '?': openHelp(); break;
     case 'r': case 'R': openRecurring(); break;
   }
@@ -1825,6 +1986,7 @@ function seed() {
 
 function tick(initial = false) {
   const wk = weekKey(new Date()), day = todayStr();
+  askNotes();
   if (!initial && wk === ui.lastWeek && day === ui.lastDay) return;
   ui.lastWeek = wk; ui.lastDay = day;
   const prevActive = board(S.activeBoard);

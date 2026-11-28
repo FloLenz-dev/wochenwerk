@@ -589,6 +589,56 @@ body.is-dragging .nav-item[data-drop] { border: 1px dashed rgba(var(--accent-rgb
 .menu kbd { background: transparent; border-color: rgba(43, 33, 23, .3); color: var(--paper-muted); }
 .menu-sep { height: 0; border-top: 1px dashed rgba(122, 90, 42, .45); margin: 5px 6px; }
 
+/* ---------- Notizen: Zettelkasten mit angehefteten Papierzetteln ---------- */
+.notes-grid {
+  flex: 1; min-height: 0; overflow-y: auto; padding: 30px 34px 40px;
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 28px 24px; align-content: start; align-items: start;
+}
+.notes-empty { grid-column: 1 / -1; }
+.note {
+  position: relative; padding: 20px 16px 12px; cursor: pointer; isolation: isolate; color: var(--paper-ink);
+  transform: rotate(var(--rot, 0deg));
+  filter: drop-shadow(0 1px 0 rgba(0, 0, 0, .4)) drop-shadow(0 4px 4px rgba(0, 0, 0, .4));
+  transition: transform .15s, filter .15s;
+}
+/* Papier vergilbt mit jeder verstrichenen Frist (--age 0…1) */
+.note::after {
+  content: ""; position: absolute; inset: 0; z-index: -1; border-radius: 1px;
+  background:
+    radial-gradient(ellipse at 50% 45%, transparent 50%, rgba(130, 85, 20, calc(var(--age, 0) * .3))),
+    linear-gradient(rgba(190, 140, 45, calc(var(--age, 0) * .18)), rgba(190, 140, 45, calc(var(--age, 0) * .18))),
+    var(--paper-bg);
+}
+/* Messing-Reißzwecke */
+.note::before {
+  content: ""; position: absolute; top: 5px; left: 50%; width: 11px; height: 11px; margin-left: -5.5px; border-radius: 50%; z-index: 2;
+  background: radial-gradient(circle at 38% 34%, #fff0c0, #c9973f 45%, #5a3c14);
+  box-shadow: 0 2px 2px rgba(0, 0, 0, .5);
+}
+.note:hover { transform: rotate(0deg) translateY(-1px); filter: drop-shadow(0 1px 0 rgba(0, 0, 0, .4)) drop-shadow(0 7px 7px rgba(0, 0, 0, .45)); }
+.note:hover::after { box-shadow: inset 0 0 0 1px rgba(var(--accent-rgb), .9); }
+.note.flash { animation: flash 1s ease-out; }
+.note-title { margin: 0 0 6px; font: 19px/1.25 var(--display); word-wrap: break-word; }
+.note-text {
+  font: 14px/1.5 var(--font); white-space: pre-wrap; word-wrap: break-word;
+  display: -webkit-box; -webkit-line-clamp: 12; -webkit-box-orient: vertical; overflow: hidden;
+}
+.note-meta { margin-top: 10px; font: 10.5px var(--mono); color: var(--paper-muted); }
+.note-ask {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin-top: 10px; padding-top: 9px;
+  border-top: 1px dashed rgba(43, 33, 23, .4);
+}
+.note-ask span { flex: 1 0 100%; font: italic 13.5px/1.35 var(--display); color: #8a3a26; }
+.note-ask button {
+  font: 700 10px var(--mono); letter-spacing: .06em; text-transform: uppercase; color: #2f6b55;
+  padding: 3px 7px; border: 1.5px solid currentColor; border-radius: 2px;
+}
+.note-ask button.toss { color: #8a3a26; }
+.note-ask button:hover { background: rgba(43, 33, 23, .08); }
+.pill.ask { background: none; box-shadow: none; color: var(--amber); border: 1px solid var(--amber); padding: 3px 5px 2px; }
+.nav-item.active .pill.ask { color: #8a3a26; border-color: #8a3a26; }
+.note-modal textarea { min-height: 260px; }
+
 /* ---------- Dialoge: Eisenplatte im Messingrahmen ---------- */
 .overlay { position: fixed; inset: 0; z-index: 100; display: grid; place-items: start center; padding: 8vh 20px 20px; background: rgba(6, 4, 2, .74); opacity: 0; transition: opacity .12s; overflow-y: auto; }
 .overlay.show { opacity: 1; }
