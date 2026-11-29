@@ -896,7 +896,7 @@ function renderCard(c) {
   const tpl = c.boardId === pool()?.id;
   // Überfällige Zettel vergilben langsam (voll nach ~10 Tagen)
   const age = dueCls === 'overdue' && !done ? Math.min(1, 0.2 + 0.08 * Math.round((parseYmd(today) - parseYmd(c.due)) / 864e5)) : 0;
-  const stamp = done ? `<span class="stamp ${c.id === ui.justDone ? 'slam' : ''}" style="--srot:${(-8 + cardTilt(c.id) * 4).toFixed(1)}deg">Erledigt</span>` : '';
+  const stamp = done ? `<span class="stamp ${c.id === ui.justDone ? 'slam' : ''}" style="--srot:${(-8 + cardTilt(c.id) * 4).toFixed(1)}deg">${c.doneAt ? new Date(c.doneAt).toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: '2-digit' }) : 'Erledigt'}</span>` : '';
   return `<article class="card p${c.prio || 0} ${done ? 'is-done' : ''} ${dueCls && !done ? 'due-' + dueCls : ''} ${tpl ? 'is-tpl' : ''}" style="--rot:${cardTilt(c.id)}deg${age ? `;--age:${age.toFixed(2)}` : ''}" draggable="true" data-card="${c.id}">${stamp}
     ${tpl ? `<button class="chk use" data-use="${c.id}" title="Kopie in diese Woche (W)">${ic('plus')}</button>`
           : `<button class="chk" data-toggle="${c.id}" title="Erledigt (X)">${ic('check')}</button>`}
