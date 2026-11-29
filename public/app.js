@@ -354,8 +354,10 @@ function ensurePool() {
   return b;
 }
 const sprintFor = wk => S.boards.find(b => b.type === 'sprint' && b.week === wk);
-const thisMonday = () => mondayOf(new Date());
-const currentSprint = () => sprintFor(weekKey(new Date()));
+/** Stichtag für die Sprint-Logik. Ist die laufende Woche vorzeitig abgeschlossen (S.closedWeek), gilt schon der nächste Montag */
+const planDate = () => { const n = new Date(); return S.closedWeek === weekKey(n) ? addDays(mondayOf(n), 7) : n; };
+const thisMonday = () => mondayOf(planDate());
+const currentSprint = () => sprintFor(weekKey(planDate()));
 const activeSprints = () => S.boards.filter(b => b.type === 'sprint' && !b.archived).sort((a, b) => a.start.localeCompare(b.start));
 const makeLanes = names => names.map((n, i) => ({ id: uid(), name: n, done: i === names.length - 1 && names.length > 1 }));
 
@@ -711,7 +713,7 @@ async function findMascotImage() {
 
 function renderSidebar() {
   const now = new Date();
-  const curWk = weekKey(now);
+  const curWk = weekKey(planDate());
   const sprints = activeSprints();
   const archived = S.boards.filter(b => b.type === 'sprint' && b.archived).sort((a, b) => b.start.localeCompare(a.start));
   const customs = S.boards.filter(b => b.type === 'custom');
@@ -785,7 +787,7 @@ function renderMain() {
   const isSprint = b.type === 'sprint';
   const today = todayStr();
   const eyebrow = isSprint
-    ? (b.archived ? 'Archivierter Sprint' : b.week === weekKey(new Date()) ? 'Aktueller Sprint' : b.start > today ? 'Kommender Sprint' : 'Sprint')
+    ? (b.archived ? 'Archivierter Sprint' : b.week === weekKey(planDate()) ? 'Aktueller Sprint' : b.start > today ? 'Kommender Sprint' : 'Sprint')
     : b.type === 'backlog' ? 'Backlog · einmalige Aufgaben' : b.type === 'pool' ? 'Backlog · Vorlagen' : 'Board';
   const pooled = isPool(b);
   const overdue = cardsOf(b.id).filter(c => c.due && c.due < today && !isDone(c)).length;
@@ -1000,15 +1002,15 @@ function confirmBox(title, text, ok, cb) {
 /* ---------- Kontextmenüs ---------- */
 function cardMenu(c, x, y) {
   const cur = currentSprint();
-  const nextWk = weekKey(addDays(new Date(), 7));
+  const nextWk = weekKey(addDays(planDate(), 7));
   const nxt = sprintFor(nextWk);
   const b = board(c.boardId);
   const tpl = isPool(b);
   const targets = [
     { label: 'Backlog', icon: 'inbox', kbd: 'B', id: backlog().id, t: 'backlog' },
     ...(tpl ? [] : [{ label: 'Wiederholbar (als Vorlage)', icon: 'copy', id: pool().id, t: pool().id }]),
-    { label: `Diese Woche · ${cur ? cur.name : 'KW ' + isoWeek(new Date()).w}`, icon: 'calendar', kbd: 'W', id: cur?.id, t: 'current' },
-    { label: `Nächste Woche · ${nxt ? nxt.name : 'KW ' + isoWeek(addDays(new Date(), 7)).w}`, icon: 'next', kbd: 'N', id: nxt?.id, t: 'next' },
+    { label: `Diese Woche · ${cur ? cur.name : 'KW ' + isoWeek(planDate()).w}`, icon: 'calendar', kbd: 'W', id: cur?.id, t: 'current' },
+    { label: `Nächste Woche · ${nxt ? nxt.name : 'KW ' + isoWeek(addDays(planDate(), 7)).w}`, icon: 'next', kbd: 'N', id: nxt?.id, t: 'next' },
     ...activeSprints().filter(s => s !== cur && s !== nxt).map(s => ({ label: `${s.name} · ${rangeLabel(s.start, true)}`, icon: 'calendar', id: s.id, t: s.id })),
     ...S.boards.filter(x => x.type === 'custom').map(x => ({ label: x.name, icon: 'board', id: x.id, t: x.id })),
   ];
@@ -1061,18 +1063,19 @@ function boardMenu(b, x, y) {
     { label: 'Spalte hinzufügen', icon: 'plus', run: addLane },
     { label: 'Umbenennen', icon: 'edit', run: () => renameBoard(b) },
     { head: 'Unerledigte verschieben' },
-    { label: 'Nach nächster Woche', icon: 'next', disabled: !open().length || b.week === weekKey(addDays(new Date(), 7)), run: () => moveAll(open(), 'next') },
+    { label: 'Nach nächster Woche', icon: 'next', disabled: !open().length || b.week === weekKey(addDays(planDate(), 7)), run: () => moveAll(open(), 'next') },
     { label: 'Ins Backlog', icon: 'inbox', disabled: !open().length || b.type === 'backlog', run: () => moveAll(open(), 'backlog') },
     { sep: true },
     { label: 'Erledigte Karten löschen', icon: 'check', disabled: !cardsOf(b.id).some(isDone), run: () => mutate(() => { cardsOf(b.id).filter(isDone).forEach(c => delete S.cards[c.id]); }, 'Erledigte Karten entfernt') },
   ];
   if (b.type === 'sprint') {
+    if (b === currentSprint() && b.week === weekKey(new Date())) items.push({ label: 'Woche jetzt abschließen…', icon: 'next', run: () => closeWeekEarly(b) });
     items.push({ label: 'Woche zurücksetzen…', icon: 'undo', run: () => resetWeek(b) });
     items.push(b.archived
       ? { label: 'Aus Archiv holen', icon: 'archive', run: () => mutate(() => { b.archived = false; }) }
-      : { label: 'Archivieren', icon: 'archive', disabled: b.week === weekKey(new Date()), run: () => mutate(() => { b.archived = true; }, `${b.name} archiviert`) });
+      : { label: 'Archivieren', icon: 'archive', disabled: b.week === weekKey(planDate()), run: () => mutate(() => { b.archived = true; }, `${b.name} archiviert`) });
   }
-  if (b.type !== 'backlog' && b.type !== 'pool' && b.week !== weekKey(new Date())) {
+  if (b.type !== 'backlog' && b.type !== 'pool' && b.week !== weekKey(planDate())) {
     items.push({ label: 'Board löschen', icon: 'trash', danger: true, run: () => confirmBox(`„${b.name}“ löschen?`, 'Offene Karten wandern ins Backlog, erledigte werden gelöscht.', 'Löschen', () => mutate(() => {
       for (const c of cardsOf(b.id)) { if (isDone(c)) delete S.cards[c.id]; else moveCardTo(c, backlog().id); }
       S.boards.splice(S.boards.indexOf(b), 1);
@@ -1858,11 +1861,11 @@ ph.className = 'ph';
 
 function showDock() {
   const cur = currentSprint();
-  const nextWk = weekKey(addDays(new Date(), 7));
+  const nextWk = weekKey(addDays(planDate(), 7));
   const items = [
     { t: 'backlog', label: 'Backlog', icon: 'inbox', skip: backlog().id === S.activeBoard },
     { t: 'current', label: 'Diese Woche', small: cur?.name, icon: 'calendar', skip: cur?.id === S.activeBoard },
-    { t: 'next', label: 'Nächste Woche', small: `KW ${isoWeek(addDays(new Date(), 7)).w}`, icon: 'next', skip: sprintFor(nextWk)?.id === S.activeBoard },
+    { t: 'next', label: 'Nächste Woche', small: `KW ${isoWeek(addDays(planDate(), 7)).w}`, icon: 'next', skip: sprintFor(nextWk)?.id === S.activeBoard },
     ...S.boards.filter(b => b.type === 'custom' && b.id !== S.activeBoard).slice(0, 4).map(b => ({ t: b.id, label: b.name, icon: 'board' })),
   ].filter(x => !x.skip);
   const fromPool = isPool(board(S.cards[drag.id]?.boardId));
@@ -1984,20 +1987,36 @@ function seed() {
   S.activeBoard = cur.id;
 }
 
-function tick(initial = false) {
-  const wk = weekKey(new Date()), day = todayStr();
-  askNotes();
-  if (!initial && wk === ui.lastWeek && day === ui.lastDay) return;
-  ui.lastWeek = wk; ui.lastDay = day;
+/** Wochenwechsel ausführen; bei abgeschlossenen Wochen zum neuen Sprint springen und den Rückblick zeigen */
+function rollWeek() {
   const prevActive = board(S.activeBoard);
   const r = ensureSprints();
   if (r.rolled.length) {
-    const cur = currentSprint();
-    if (!prevActive || prevActive.archived) S.activeBoard = cur.id;
+    if (!prevActive || prevActive.archived) S.activeBoard = currentSprint().id;
     const last = r.rolled.filter(x => x.result?.total).sort((a, b) => b.start.localeCompare(a.start))[0];
     if (last) S.review = last.id;
-    toast(`Neue Woche! ${cur.name} läuft${r.moved ? ` · ${r.moved} offene Karte${r.moved > 1 ? 'n' : ''} übernommen` : ''}`);
   }
+  return r;
+}
+const rollMsg = r => `Neue Woche! ${currentSprint().name} läuft${r.moved ? ` · ${r.moved} offene Karte${r.moved > 1 ? 'n' : ''} übernommen` : ''}`;
+
+/** Laufende Woche vor Sonntagabend beenden, damit die nächste schon geplant werden kann */
+function closeWeekEarly(b) {
+  const open = cardsOf(b.id).filter(c => !isDone(c) && !(c.recurringId && S.settings.skipRecurringRollover)).length;
+  const next = `KW ${isoWeek(addDays(mondayOf(new Date()), 7)).w}`;
+  const carry = S.settings.rollover ? (open ? `${open} offene Karte${open > 1 ? 'n wandern' : ' wandert'} in die ${next}.` : 'Es gibt keine offenen Karten.') : 'Offene Karten bleiben im alten Sprint.';
+  confirmBox(`${b.name} jetzt abschließen?`, `Der Sprint wird ausgewertet und archiviert, ${next} wird zur aktuellen Woche. ${carry}`, 'Abschließen',
+    () => mutate(() => { S.closedWeek = b.week; return rollWeek(); }, rollMsg));
+}
+
+function tick(initial = false) {
+  const wk = weekKey(planDate()), day = todayStr();
+  askNotes();
+  if (!initial && wk === ui.lastWeek && day === ui.lastDay) return;
+  ui.lastWeek = wk; ui.lastDay = day;
+  if (S.closedWeek && S.closedWeek < weekKey(new Date())) delete S.closedWeek;
+  const r = rollWeek();
+  if (r.rolled.length) toast(rollMsg(r));
   save();
   render();
 }
