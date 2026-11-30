@@ -255,8 +255,8 @@ let saveTimer = null;
 function freshState() {
   return {
     version: 1,
-    settings: { lanes: ['Offen', 'In Arbeit', 'Erledigt'], rollover: true, skipRecurringRollover: true, planAhead: true, accent: 'brass', mascot: true, sort: 'custom' },
-    boards: [], cards: {}, recurring: [], notes: [], activeBoard: null,
+    settings: { lanes: ['Offen', 'Heute', 'Morgen', 'Erledigt'], rollover: true, skipRecurringRollover: true, planAhead: true, accent: 'brass', mascot: true, sort: 'custom' },
+    boards: [], cards: {}, recurring: [], notes: [], activeBoard: null, dayLanes: 2,
   };
 }
 
@@ -291,6 +291,43 @@ function normalize() {
     if (!b.lanes.some(l => l.id === c.laneId)) c.laneId = b.lanes[0].id;
     c.tags ||= []; c.checklist ||= [];
   }
+  migrateDayLanes();
+}
+
+/** Einmalig: „In Arbeit“ wird zu „Heute“ + „Morgen“ (Vorgabe, laufende Sprints, Spalten der Regeln).
+ *  Stand 1 hatte „Morgen“ vor „Heute“ – Stand 2 dreht das um */
+function migrateDayLanes() {
+  if (S.dayLanes === 2) return;
+  const lc = n => n.trim().toLowerCase();
+  if (!S.dayLanes) {
+    const i = S.settings.lanes.findIndex(n => lc(n) === 'in arbeit');
+    if (i >= 0) {
+      S.settings.lanes.splice(i, 1, 'Heute', 'Morgen');
+      for (const t of S.recurring) if ((t.lane || 0) > i) t.lane = (t.lane || 0) + 1;
+    }
+    for (const b of S.boards) {
+      if (b.type !== 'sprint' || b.archived || dayLane(b, 'heute') || dayLane(b, 'morgen')) continue;
+      const l = b.lanes.find(x => lc(x.name) === 'in arbeit');
+      if (!l) continue;
+      l.name = 'Heute';
+      b.lanes.splice(b.lanes.indexOf(l) + 1, 0, { id: uid(), name: 'Morgen', done: false });
+    }
+  } else {
+    const sl = S.settings.lanes, h = sl.findIndex(n => lc(n) === 'heute'), m = sl.findIndex(n => lc(n) === 'morgen');
+    if (h >= 0 && m >= 0 && m < h) {
+      [sl[m], sl[h]] = [sl[h], sl[m]];
+      for (const t of S.recurring) { if (t.lane === m) t.lane = h; else if (t.lane === h) t.lane = m; }
+    }
+    for (const b of S.boards) {
+      const hl = dayLane(b, 'heute'), ml = dayLane(b, 'morgen');
+      if (b.archived || !hl || !ml) continue;
+      const hi = b.lanes.indexOf(hl), mi = b.lanes.indexOf(ml);
+      if (mi < hi) { b.lanes[mi] = hl; b.lanes[hi] = ml; }
+    }
+  }
+  S.dayLanes = 2;
+  // Fällige Karten heute schon einmal nach „Heute“ holen
+  delete S.dayShifted;
 }
 
 function save() {
@@ -362,7 +399,7 @@ const activeSprints = () => S.boards.filter(b => b.type === 'sprint' && !b.archi
 const makeLanes = names => names.map((n, i) => ({ id: uid(), name: n, done: i === names.length - 1 && names.length > 1 }));
 
 function createBoard(type, name, extra = {}, push = true) {
-  const names = S.settings.lanes?.length ? S.settings.lanes : ['Offen', 'In Arbeit', 'Erledigt'];
+  const names = S.settings.lanes?.length ? S.settings.lanes : freshState().settings.lanes;
   const b = { id: uid(), type, name, lanes: makeLanes(names), created: Date.now(), ...extra };
   if (push) S.boards.push(b);
   return b;
@@ -432,6 +469,27 @@ const sortHint = () => toast('Nach Fälligkeit sortiert – zum Umsortieren auf 
 const laneOf = c => board(c.boardId)?.lanes.find(l => l.id === c.laneId);
 const isDone = c => !!laneOf(c)?.done;
 const doneLane = b => b.lanes.find(l => l.done);
+/** Spalten „Heute“/„Morgen“ werden am Namen erkannt, damit Umbenennen sie bewusst abschaltet */
+const dayLane = (b, name) => b.lanes.find(l => !l.done && l.name.trim().toLowerCase() === name);
+
+/** Neuer Tag (echtes Datum, nicht planDate): alles, was heute oder früher fällig ist, rückt nach „Heute“.
+ *  „Morgen“ rückt bewusst nicht automatisch nach. Nur einmal pro Tag – wer eine Karte danach zurückschiebt, behält sie dort */
+function shiftDayLanes() {
+  const today = todayStr();
+  if (S.dayShifted === today) return 0;
+  S.dayShifted = today;
+  let n = 0;
+  for (const b of S.boards) {
+    if (b.archived || isPool(b)) continue;
+    const h = dayLane(b, 'heute');
+    if (!h) continue;
+    for (const l of b.lanes) {
+      if (l === h || l.done) continue;
+      for (const c of laneCards(b.id, l.id)) if (c.due && c.due <= today) { moveCardTo(c, b.id, h.id); n++; }
+    }
+  }
+  return n;
+}
 
 function addCard(f, atTop = false) {
   const c = {
@@ -2016,7 +2074,9 @@ function tick(initial = false) {
   ui.lastWeek = wk; ui.lastDay = day;
   if (S.closedWeek && S.closedWeek < weekKey(new Date())) delete S.closedWeek;
   const r = rollWeek();
+  const shifted = shiftDayLanes();
   if (r.rolled.length) toast(rollMsg(r));
+  else if (shifted) toast(`${shifted} fällige Karte${shifted > 1 ? 'n' : ''} nach „Heute“ gerückt`);
   save();
   render();
 }
