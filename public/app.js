@@ -962,8 +962,10 @@ function renderCard(c) {
           : `<button class="chk" data-toggle="${c.id}" title="Erledigt (X)">${ic('check')}</button>`}
     <div class="card-body">
       <div class="card-title">${inlineMd(c.title)}</div>
-      ${c.desc ? `<div class="card-desc">${esc(c.desc.slice(0, 160))}</div>` : ''}
-      ${meta ? `<div class="card-meta">${meta}</div>` : ''}
+      ${c.desc || meta ? `<div class="card-sub">
+        ${c.desc ? `<div class="card-desc">${esc(c.desc.slice(0, 160))}</div>` : ''}
+        ${meta ? `<div class="card-meta">${meta}</div>` : ''}
+      </div>` : ''}
     </div>
     <button class="icon-btn card-more" data-card-menu="${c.id}">${ic('more')}</button>
   </article>`;

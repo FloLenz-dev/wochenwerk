@@ -518,7 +518,11 @@ body.is-dragging .nav-item[data-drop] { border: 1px dashed rgba(var(--accent-rgb
 .card-title { font-weight: 600; word-wrap: break-word; }
 .card-title code { font: 12px var(--mono); background: rgba(80, 55, 25, .12); padding: 0 4px; border-radius: 2px; }
 .card-desc { color: var(--paper-muted); font: italic 13px/1.4 var(--display); margin-top: 3px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; white-space: pre-line; }
-.card-meta { display: flex; flex-wrap: wrap; gap: 5px 9px; margin-top: 8px; align-items: center; }
+/* Beschreibung und Meta teilen sich eine Zeile, wenn rechts noch Platz ist */
+.card-sub { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 7px 12px; margin-top: 3px; }
+.card-sub:not(:has(.card-desc)) { margin-top: 8px; }
+.card-sub .card-desc { margin-top: 0; flex: 0 1 auto; min-width: 0; }
+.card-meta { display: flex; flex-wrap: wrap; gap: 5px 9px; align-items: center; }
 .chip { display: inline-flex; align-items: center; gap: 4px; font: 11px/1.6 var(--mono); color: var(--paper-muted); white-space: nowrap; }
 .chip .ic { width: 11px; height: 11px; }
 .chip-tag { color: hsl(var(--h), 45%, 30%); font-weight: 700; cursor: pointer; }
